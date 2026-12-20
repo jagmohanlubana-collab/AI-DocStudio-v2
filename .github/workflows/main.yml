@@ -1,0 +1,81 @@
+name: Build Android APK (v2 Offline + Gemini 4)
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Extract ZIP Package (if uploaded as ZIP)
+        run: |
+          if ! command -v unzip >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y unzip
+          fi
+
+          ZIP_FILE=$(ls -t *.zip 2>/dev/null | head -n 1)
+          if [ -n "$ZIP_FILE" ]; then
+            echo "ZIP ਫਾਈਲ ਮਿਲੀ: $ZIP_FILE"
+            rm -rf build_src
+            mkdir -p build_src
+            unzip -o "$ZIP_FILE" -d build_src
+            PKG_PATH=$(find build_src -maxdepth 3 -name "package.json" | head -n 1)
+            if [ -z "$PKG_PATH" ]; then
+              echo "Error: ZIP ਵਿੱਚ package.json ਨਹੀਂ ਮਿਲਿਆ!"
+              exit 1
+            fi
+            APP_DIR=$(dirname "$PKG_PATH")
+          elif [ -f "package.json" ]; then
+            APP_DIR="."
+          else
+            echo "Error: ਨਾ .zip ਫਾਈਲ ਮਿਲੀ ਅਤੇ ਨਾ package.json!"
+            exit 1
+          fi
+          echo "APP_DIR=$APP_DIR" >> $GITHUB_ENV
+
+      - name: Install Dependencies
+        working-directory: ${{ env.APP_DIR }}
+        run: npm install
+
+      - name: Bundle Offline Libraries & Punjabi Fonts into APK
+        working-directory: ${{ env.APP_DIR }}
+        run: npm run bundle:offline
+
+      - name: Add Android Platform & Sync Web App
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          CI: true
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Build Debug APK
+        working-directory: ${{ env.APP_DIR }}/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI-DocStudio-Punjabi-v2-APK
+          path: ${{ env.APP_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
